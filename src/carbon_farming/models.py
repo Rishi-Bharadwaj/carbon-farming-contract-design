@@ -7,7 +7,7 @@ class FarmerResponse:
     accepted:        bool
     actions:         Dict[str, float]   # actions taken this season
     changed_actions: Dict[str, float]   # additionality: only taken due to contract
-    overall_utility: float              # always set (0.0 when rejected)
+    overall_utility: float              # utility net of the outside option; negative iff rejected
     farmer_mrv_cost: float
 
 

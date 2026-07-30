@@ -111,7 +111,7 @@ src/carbon_farming/
   train.py                  TQC training with a 4-phase season/penalty curriculum
   training_utils.py         env wrappers, callbacks, evaluate(), make_eval_env()
   eval_utils.py             per-farmer data collection, ABLATIONS, experiment_save_path()
-  first_best_baseline.py    welfare-maximising benchmark the efficiency ratio is measured against
+  first_best_baseline.py    welfare-maximising benchmark the profit-capture ratio is measured against
 
 scripts/
   run_experiments.py            train + evaluate the ablation grid, and the first-best baseline
@@ -181,6 +181,56 @@ relative paths resolve identically regardless of where it was launched. Tables a
 
 Notebooks ship with their stored outputs, since without the checkpoints the results cannot
 otherwise be inspected. Those outputs were produced by the run configurations in the table above.
+
+## Paper–code mapping
+
+Equation numbers below are those of `cf_v17.pdf`. The same numbers appear as comments at the
+corresponding points in the source, so a reviewer can start from either end. If the paper is
+renumbered, this table and the `# Eq. (n)` comments are the two places to update.
+
+| Eq. | Paper | Implementation |
+|---|---|---|
+| (1) | MRV cost, `m = m₀ + m₁·f^δ` | [utils.py:62](src/carbon_farming/utils.py#L62); applied per farm at [carbon_environment_gym.py:55](src/carbon_farming/carbon_environment_gym.py#L55) |
+| (2) | Single-season farmer utility `U_f(S)` | Special case of (6) at `e = 1`; see note below |
+| (3) | Single-season adoption set `S` | Special case of (15); [farmer.py:128](src/carbon_farming/farmer.py#L128) |
+| (4) | Single-season aggregator utility `U_A(S)` | Special case of (17); see note below |
+| (5) | Equilibrium aggregator surplus `U_A*` | **Not implemented** — analytical result; the RL agent learns the contract instead of solving the closed form |
+| (6) | Moral-hazard farmer utility `U_f(S, e)` | [farmer.py:103](src/carbon_farming/farmer.py#L103) — effort scales `y`, `k`, `c` but not `aᵢ` |
+| (7) | Effort best response (threshold) | [farmer.py:98](src/carbon_farming/farmer.py#L98) |
+| (8) | Moral-hazard aggregator utility | Single-season antecedent of (17); [aggregator.py:111](src/carbon_farming/aggregator.py#L111) |
+| (9) | Adverse selection, `k_ji^eff = θⱼ·kᵢ` | [farmer.py:79](src/carbon_farming/farmer.py#L79); `θⱼ` drawn at [carbon_environment_gym.py:46](src/carbon_farming/carbon_environment_gym.py#L46) |
+| (10) | Yield ramp-up | [farmer.py:84-85](src/carbon_farming/farmer.py#L84-L85) |
+| (11) | Adoption cost decay | [farmer.py:79-80](src/carbon_farming/farmer.py#L79-L80) |
+| (12) | SOC dynamics | [farmer.py:207-245](src/carbon_farming/farmer.py#L207-L245) (`update_soil`); floor at [farmer.py:243](src/carbon_farming/farmer.py#L243) |
+| (13) | Noisy carbon input `Ĩⱼᵗ` | [farmer.py:226](src/carbon_farming/farmer.py#L226) |
+| (14) | Observation space `oᵗ` | [aggregator.py:26](src/carbon_farming/aggregator.py#L26) (space); [carbon_environment_gym.py:69](src/carbon_farming/carbon_environment_gym.py#L69) (values) |
+| (15) | Seasonal adoption set `Sⱼᵗ` | [farmer.py:128](src/carbon_farming/farmer.py#L128), with the saturation deficit at [farmer.py:70](src/carbon_farming/farmer.py#L70) |
+| (16) | POMDP farmer utility + IR constraint | [farmer.py:159-163](src/carbon_farming/farmer.py#L159-L163) |
+| (17) | POMDP aggregator reward `rᵗ` | [aggregator.py:90-111](src/carbon_farming/aggregator.py#L90-L111); invoked at [carbon_environment_gym.py:144](src/carbon_farming/carbon_environment_gym.py#L144) |
+
+The contract itself — the tuple `(a, α, R)` — is defined as an action space at
+[aggregator.py:45](src/carbon_farming/aggregator.py#L45), with the ranges `a ∈ [0, a_max]`,
+`R ∈ [0, P]`, `α ∈ [0, 1]` applied by [utils.py:10](src/carbon_farming/utils.py#L10). The
+unnumbered **Welfare Baseline** section (first-best, `R = P` and `α = 1`) is implemented in
+[first_best_baseline.py](src/carbon_farming/first_best_baseline.py), and the **Ablations**
+table corresponds to `ABLATIONS` in [eval_utils.py](src/carbon_farming/eval_utils.py).
+Parameter symbols (`P`, `a_max`, `C_m`, `h`, `σ`, `θ`, `w`, …) are annotated on the
+dataclass fields in [config.py](src/carbon_farming/config.py).
+
+**Single-season vs. multi-season.** Equations (2), (3) and (4) are the single-season
+antecedents used to build intuition in the paper. The code implements only the general
+multi-season forms (6), (15) and (17), which reduce to the single-season ones when effort is
+fixed at `e = 1` and the horizon is one season. This is why the `neither` and `AS only`
+ablations set `effort_low = effort_high = 1.0` rather than taking a separate code path.
+
+**Code with no paper equation.** Three things exist only in the implementation and are
+labelled as such in the source: the rejection penalty
+([carbon_environment_gym.py:154](src/carbon_farming/carbon_environment_gym.py#L154)), a
+training-curriculum shaping term annealed to 0 by the final phase, so reported results are on
+the unshaped reward; `scale_reward` ([utils.py:53](src/carbon_farming/utils.py#L53)), which
+cancels in the profit-capture ratio; and the `max(·, 0)` floor on carbon cost
+([aggregator.py:102](src/carbon_farming/aggregator.py#L102)), a guard preventing negative net
+sequestration from becoming a transfer from farmers.
 
 ## Citation
 

@@ -1,3 +1,8 @@
+"""Model parameters, corresponding to the paper's parameter table (`cf_v17.pdf`).
+
+Symbol annotations below give the paper notation for each field. See the
+"Paper-code mapping" section of the README for the full equation table.
+"""
 from dataclasses import dataclass
 from typing import Dict
 
@@ -5,42 +10,43 @@ from typing import Dict
 
 @dataclass(frozen=True)
 class PracticeParams:
-    adoption_cost: float   # $/ha  (negative = saves money)
-    yield_effect:  float   # kg/ha
-    carbon_effect: float   # tCO2e/ha
+    adoption_cost: float   # k_i  ($/ha, negative = saves money)
+    yield_effect:  float   # z_i  (kg/ha; paper tabulates t/ha, so 1000x)
+    carbon_effect: float   # c_i  (tCO2e/ha)
 
 
 @dataclass(frozen=True)
 class MRVParams:
-    fixed_cost:    float = 300.0   # 200 base + 100 absorbed from transaction costs
-    variable_cost: float = 80.0
-    delta:         float = 0.7
+    """MRV cost parameters of Eq. (1), m = m_0 + m_1 * f^delta."""
+    fixed_cost:    float = 300.0   # m_0; 200 base + 100 absorbed from transaction costs
+    variable_cost: float = 80.0    # m_1
+    delta:         float = 0.7     # delta, scaling-efficiency exponent
 
 
 @dataclass(frozen=True)
 class FarmerParams:
-    farm_size_min:            float = 1
-    farm_size_max:            float = 10   # ha
-    selling_price:            float = 0.27
-    farmer_soc_min:           float = 30
+    farm_size_min:            float = 1      # f_j ~ U[min, max]
+    farm_size_max:            float = 10     # ha
+    selling_price:            float = 0.27   # w ($/kg); y_i = 1000 * z_i * w
+    farmer_soc_min:           float = 30     # C_j^0 ~ U[min, max] (tCO2e/ha)
     farmer_soc_max:           float = 80
-    soc_saturation:           float = 200
-    h:                        float = 0.02   # HUM pool decomposition rate yr^-1 (Coleman & Jenkinson)
-    adoption_cost_low:        float = 0    # U[low, high] multiplier on base adoption cost
+    soc_saturation:           float = 200    # C_m, saturation capacity (Eq. 12)
+    h:                        float = 0.02   # h, HUM pool decomposition rate yr^-1 (Coleman & Jenkinson)
+    adoption_cost_low:        float = 0      # theta_j ~ U[low, high], the Eq. (9) cost type
     adoption_cost_high:       float = 1
-    effort_low:               float = 0.2   # effort when carbon payment doesn't cover adoption cost
-    effort_high:              float = 1.0   # effort when carbon payment covers adoption cost
+    effort_low:               float = 0.2    # e_underline in Eq. (7)
+    effort_high:              float = 1.0    # full effort in Eq. (7)
 
 
 @dataclass(frozen=True)
 class EnvConfig:
-    num_farmers:             int          = 100
-    carbon_market_price:     float        = 60.0
+    num_farmers:             int          = 100    # N
+    carbon_market_price:     float        = 60.0   # P ($/tCO2e)
     contract_type:           str          = "hybrid"
-    action_payment_scale:    float        = 100.0
-    num_seasons:             int          = 5
-    carbon_obs_std:          float        = 0.5     # Gaussian noise std (tCO2e) on carbon observations
-    rejection_penalty:       float        = 0.0   # Per-farmer penalty when contract is rejected (in scaled reward units)
+    action_payment_scale:    float        = 100.0  # a_max ($/ha)
+    num_seasons:             int          = 5      # T
+    carbon_obs_std:          float        = 0.5    # sigma, the Eq. (13) shock std (tCO2e)
+    rejection_penalty:       float        = 0.0   # Training-only shaping; no paper counterpart
     farmer_params:           FarmerParams = FarmerParams()
 
 
@@ -72,10 +78,6 @@ PRACTICES_12: Dict[str, PracticeParams] = {
 # PRACTICES = PRACTICES_5
 PRACTICES = PRACTICES_12
 
-# Training seeds — expand for multi-seed runs
-# TRAIN_SEEDS = [415, 1987, 5649, 7623]
-
-
 @dataclass(frozen=True)
 class TrainConfig:
     seed:                     int            = 1445
@@ -89,7 +91,6 @@ class TrainConfig:
     gamma:                    float          = 1.0
     net_arch:                 tuple | None   = (256, 256, 256)
     learning_starts:          int            = 5_000
-    save_path:                str            = "./runs/single"
     phase1_timesteps:         int            = 25_000
     phase1_num_seasons:       int            = 1
     phase1_rejection_penalty: float          = 0.3

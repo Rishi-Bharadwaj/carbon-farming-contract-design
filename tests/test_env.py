@@ -1,14 +1,9 @@
 """Comprehensive tests for the carbon farming RL environment.
 
-Run with: pytest test_env.py -v
+Run with: pytest tests/test_env.py -v
 """
-import sys
-import os
 import pytest
 import numpy as np
-
-# Ensure project root is on path
-sys.path.insert(0, os.path.dirname(__file__))
 
 from carbon_farming.config import (
     EnvConfig, FarmerParams, PracticeParams, MRVParams,

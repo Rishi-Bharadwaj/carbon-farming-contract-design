@@ -1,12 +1,12 @@
 """
 Ablation experiment runner for carbon farming paper.
 
-Runs RL training (TQC, 2-phase curriculum) + first-best baseline for each
+Runs RL training (TQC, 4-phase curriculum) + first-best baseline for each
 (contract_type, ablation) combination. Each seed is a separate run that
 trains and evaluates on the same seed.
 
 Usage:
-    python run_experiments.py                  # run all experiments
+    python scripts/run_experiments.py          # run all experiments
 
 Comment/uncomment entries in EXPERIMENTS to run subsets.
 """

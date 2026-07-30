@@ -6,10 +6,10 @@ every season offers the exact same contract, so any changes in adoption,
 carbon sequestration, or reward over time are purely due to soil/farmer dynamics.
 
 Usage:
-    python evaluate_static_contract.py                        # default: R=30, single seed
-    python evaluate_static_contract.py --R 50                 # custom R
-    python evaluate_static_contract.py --R 30 --seeds all     # run across TEST_SEEDS
-    python evaluate_static_contract.py --R 0 --contract-type result-based
+    python scripts/evaluate_static_contract.py                       # default: R=30, single seed
+    python scripts/evaluate_static_contract.py --R 50                # custom R
+    python scripts/evaluate_static_contract.py --R 30 --seeds 2018 5649 415  # across seeds
+    python scripts/evaluate_static_contract.py --R 0 --contract-type result-based
 """
 import argparse
 import numpy as np
@@ -80,7 +80,7 @@ def evaluate_static(
 def main():
     parser = argparse.ArgumentParser(description="Evaluate environment with a fixed static contract.")
     parser.add_argument("--R", type=float, default=30.0, help="Carbon payment rate ($/tCO2e, default 30)")
-    parser.add_argument("--mrv-split", type=float, default=0.5, help="MRV cost split to farmers (0-1, default 0)")
+    parser.add_argument("--mrv-split", type=float, default=0.5, help="MRV cost split to farmers (0-1, default 0.5)")
     parser.add_argument("--seed", type=int, default=2018, help="Random seed (default 2018)")
     parser.add_argument("--seeds", type=int, nargs="+", default=None, help="Run across multiple seeds")
     parser.add_argument("--contract-type", choices=["hybrid", "result-based", "action"], default="hybrid")

@@ -8,8 +8,8 @@ from gymnasium.wrappers import FlattenObservation
 from stable_baselines3.common.callbacks import BaseCallback
 from tqdm import tqdm
 
-from carbon_farming.carbon_environment_gym import CarbonFarmingEnv, _PRACTICE_LIST, _NUM_PRACTICES
-from carbon_farming.config import EnvConfig, PRACTICES
+from carbon_farming.carbon_environment_gym import CarbonFarmingEnv
+from carbon_farming.config import EnvConfig
 from carbon_farming.utils import set_env_logging
 
 
@@ -55,7 +55,7 @@ class RewardLoggerCallback(BaseCallback):
 
 
 class BestModelCallback(BaseCallback):
-    """Evaluate every ``eval_freq`` steps over multiple seeds and save the best model."""
+    """Evaluate every ``eval_freq`` steps on a single fixed seed and save the best model."""
 
     def __init__(self, config: EnvConfig, save_path: str,
                  seed: int, eval_freq: int = 500) -> None:

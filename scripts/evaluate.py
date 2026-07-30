@@ -2,7 +2,7 @@
 Deterministic evaluation of a saved TQC model.
 
 Usage:
-    python evaluate.py --model ./runs/my_exp/final_model --seed 996
+    python scripts/evaluate.py --model ./runs/my_exp/final_model --seed 996
 """
 import logging
 import argparse

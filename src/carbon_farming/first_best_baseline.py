@@ -18,8 +18,10 @@ nets out MRV costs).
 Total first-best welfare = Σ_i  response_i.overall_utility  for accepted i
 
 Usage:
-    python first_best_baseline.py all_seeds
-    python first_best_baseline.py one_seed
+    python -m carbon_farming.first_best_baseline one_seed
+
+Multi-seed runs go through first_best_multi() / first_best_per_season(), which
+take an explicit seed list; scripts/run_experiments.py calls them that way.
 """
 import argparse
 import logging

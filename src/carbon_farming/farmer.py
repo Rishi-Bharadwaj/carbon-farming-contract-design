@@ -1,3 +1,8 @@
+"""Farmer agent: myopic per-season best response and SOC dynamics.
+
+Equation numbers in this file refer to the paper (`cf_v17.pdf`). See the
+"Paper-code mapping" section of the README for the full table.
+"""
 import logging
 import numpy as np
 from typing import Dict
@@ -60,30 +65,41 @@ class Farmer:
 
         Returns (participating_profits, not_participating_profits, efforts) as numpy arrays.
         """
+        # Saturation deficit (1 - C/C_m): the diminishing-returns factor shared by the
+        # SOC update, Eq. (12), and the seasonal adoption condition, Eq. (15).
         sat_deficit = max(0.0, 1.0 - self.soc / self.soc_saturation)
         carbon_seq = self._carbon_effects * sat_deficit  # (K,)
 
-        # Adoption cost with ramp-down over t_equilibrium seasons
+        # Adoption cost with ramp-down over t_equilibrium seasons.
+        # Eq. (11): cost decays linearly toward its type-scaled equilibrium over T_L seasons.
+        # k_star is the effective cost of Eq. (9), theta_j * k_i, with theta_j drawn per
+        # farmer in CarbonFarmingEnv.__init__.
         t_eq = 3.0
         ramp = np.maximum(1.0 - self._seasons_active / t_eq, 0.0)
         k_star = self._base_costs * self.adoption_cost_multiplier
         costs = k_star + 0.5 * np.abs(k_star) * ramp  # (K,)
 
         # Yield: negative yields don't ramp up, positive ones ramp over t_eq
+        # Eq. (10): yield ramp-up, y_i * min(t/T_L, 1) for positive effects only.
         ratio = np.clip(self._seasons_active / t_eq, 0.0, 1.0)
         yields = np.where(self._yield_effects < 0, self._yield_effects, self._yield_effects * ratio)  # (K,)
 
         self._last_costs = costs
         self._last_yields = yields
 
-        # Not-participating profits (baseline: no carbon/action payments)
+        # Not-participating profits (baseline: no carbon/action payments).
+        # This is the outside-option set S_0 and reservation utility u_0 accompanying Eq. (3).
         not_part = (yields * self.fp.selling_price - costs) * self.farm_size  # (K,)
 
         # Participating profits
         carbon_payments = carbon_seq * R  # (K,)
+        # Eq. (7): effort best response is a threshold policy — full effort when the
+        # practice covers its own cost, otherwise the floor effort_low.
         efforts = np.where(yields * self.fp.selling_price + carbon_payments - costs >= 0, self.fp.effort_high, self.fp.effort_low)  # (K,)
 
         ap = action_payments if action_payments is not None else np.zeros(self._n_practices)
+        # Eq. (6), in the seasonal form of Eq. (15). Effort scales yield, cost and carbon,
+        # but not the action payment `ap` — it sits outside the `efforts *` product.
         part = (efforts * (yields * self.fp.selling_price - costs + carbon_payments) + ap) * self.farm_size  # (K,)
 
         return part, not_part, efforts
@@ -106,7 +122,9 @@ class Farmer:
         # Vectorized profit computation
         part_profits, not_part_profits, efforts = self._compute_profits(R, action_payments)
 
-        # Build action dicts from arrays (only profitable actions)
+        # Build action dicts from arrays (only profitable actions).
+        # Eq. (15) (seasonal form of Eq. (3)): practice i is adopted iff it contributes
+        # non-negatively. `not_part_mask` is the outside-option set S_0.
         part_mask = part_profits >= 0
         not_part_mask = not_part_profits >= 0
         changed_mask = part_mask & ~not_part_mask
@@ -132,8 +150,16 @@ class Farmer:
         # Farmer is paid on net carbon = gross sequestration - SOC decay.
         # The decomp term (h * soc) is a portfolio-level deduction applied once,
         # not per-action, since decay happens to the total SOC pool.
+        #
+        # Eq. (16): together with the per-practice carbon payments folded into
+        # `part_profits` above, this reconstructs the (C^{t+1} - C^t) * f_j * R^t term.
+        # Note Eq. (16) is written with realised carbon, but the *decision* here uses
+        # expected carbon (paper: "Farmers make decisions based on the expected carbon
+        # sequestered"); realised carbon drives payment via Eq. (17). Not a mismatch.
         decomp_deduction = self.fp.h * self.soc * R * self.farm_size
         overall_utility = participating_profit_sum - not_participating_profit_sum - decomp_deduction - farmer_mrv_cost
+        # Individual rationality: accept iff participation weakly beats the outside option
+        # (utility is already net of u_0, so the threshold is 0).
         accepted = overall_utility >= 0
 
         # Store efforts for update_soil
@@ -179,7 +205,7 @@ class Farmer:
         )
 
     def update_soil(self, farmer_actions: Dict[str, float] | None, rng, carbon_obs_std: float) -> float:
-        """Stochastic SOC update (Stewart et al. 2007).
+        """Stochastic SOC update (Stewart et al. 2007) — Eq. (12).
 
         C_{t+1} = C_t + I_t * (1 - C_t / C_max) - h * C_t
 
@@ -191,7 +217,10 @@ class Farmer:
         sat_deficit = max(0.0, 1.0 - self.soc / self.soc_saturation)
 
         if farmer_actions:
-            # Vectorized: sum carbon_effect * effort for active actions
+            # Vectorized: sum carbon_effect * effort for active actions.
+            # Eq. (13): realised input I_j^t is the effort-weighted practice contributions
+            # plus a Gaussian shock. The shock is what breaks the effort->outcome link and
+            # makes effort non-contractible.
             active_mask = np.array([name in farmer_actions for name in self._practice_names])
             true_input_per_ha = float((self._carbon_effects * self._efforts_array * active_mask).sum())
             actual_input_per_ha = float(true_input_per_ha + rng.normal(0.0, carbon_obs_std))
@@ -210,7 +239,9 @@ class Farmer:
                 logger.debug(f"[Farmer] update_soil: no actions, decomp/ha={decomp_per_ha:.4f}")
 
         old_soc = self.soc
+        # Eq. (12): the max(0, .) floor keeps the SOC stock non-negative.
         self.soc = max(0.0, self.soc + delta_soc)
+        # (C_j^{t+1} - C_j^t) * f_j — the net farm-level carbon that Eq. (17) prices.
         actual_seq = (self.soc - old_soc) * self.farm_size
 
         if _LOG:
@@ -225,7 +256,6 @@ class Farmer:
         self.participating_actions = {}
         self.not_participating_actions = {}
         self.changed_actions = {}
-        self._contract_efforts = {}
         self._efforts_array = np.ones(self._n_practices, dtype=np.float64)
         self._last_costs = np.zeros(self._n_practices, dtype=np.float64)
         self._last_yields = np.zeros(self._n_practices, dtype=np.float64)

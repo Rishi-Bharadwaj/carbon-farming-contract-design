@@ -1,3 +1,8 @@
+"""Gymnasium environment wiring the farmer population and aggregator into the season loop.
+
+Equation numbers in this file refer to the paper (`cf_v17.pdf`). See the
+"Paper-code mapping" section of the README for the full table.
+"""
 import logging
 import gymnasium as gym
 import numpy as np
@@ -31,6 +36,9 @@ class CarbonFarmingEnv(gym.Env):
         self.season_count   = 0
 
         self.aggregator = Aggregator(config=config)
+        # Population draw, fixed for the episode: farm size f_j, initial SOC C_j^0, and the
+        # private cost type theta_j ~ U[0,1] of Eq. (9). theta_j is never revealed to the
+        # aggregator, which is the adverse-selection friction.
         self.farmers = [
             Farmer(
                 farm_size=float(rng.uniform(fp.farm_size_min, fp.farm_size_max)),
@@ -43,6 +51,7 @@ class CarbonFarmingEnv(gym.Env):
             for i in range(config.num_farmers)
         ]
         self.farm_sizes = np.array([f.farm_size for f in self.farmers])
+        # Eq. (1): per-farm MRV cost m_j, fixed by farm size and so precomputed once.
         self._mrv_costs = np.array([calculate_mrv_costs(s) for s in self.farm_sizes])
         if _LOG:
             logger.debug(f"[GymEnv] __init__: created {len(self.farmers)} farmers, farm_sizes={self.farm_sizes}")
@@ -58,6 +67,11 @@ class CarbonFarmingEnv(gym.Env):
             logger.debug(f"[GymEnv] __init__: observation_space={self.observation_space}, action_space={self.action_space}")
 
     def _get_obs(self) -> dict:
+        """Eq. (14): the aggregate observation o^t.
+
+        The divisions by 10, soc_sat and 50 are the paper's "normalised to approximately
+        [0,1] for training stability"; they carry no modelling content.
+        """
         soc_sat = self.cfg.farmer_params.soc_saturation  # 200
         obs = {
             "farm_size":         np.array([self.farm_sizes.mean() / 10.0], dtype=np.float32),
@@ -101,6 +115,8 @@ class CarbonFarmingEnv(gym.Env):
 
         mrv_split = action.get('mrv_split', 0.0)
 
+        # Farmers best-respond myopically to the pooled contract: adoption set per Eq. (15),
+        # participation per Eq. (16). alpha^t * m_j is the farmer's MRV share.
         for i, farmer in enumerate(self.farmers):
             response = farmer.best_response(action, farmer_mrv_cost=self._mrv_costs[i] * mrv_split)
             utilities[i] = response.overall_utility
@@ -124,12 +140,15 @@ class CarbonFarmingEnv(gym.Env):
                 f"total_carbon={carbon_seq_arr.sum():.4f}"
             )
 
+        # Eq. (17): per-season aggregator reward r^t.
         reward, breakdown = self.aggregator.reward(
             action, accepted, adopted_actions, carbon_seq_arr,
             self.farm_sizes, self._mrv_costs, _PRACTICE_LIST,
         )
 
-        # Reward shaping: penalise rejections so PPO gets gradient signal
+        # Reward shaping: penalise rejections so the agent gets gradient signal.
+        # Training-only shaping with no counterpart in Eq. (17) — it is annealed to 0 by
+        # the final curriculum phase, so reported results are on the unshaped reward.
         n_rejected = N - int(accepted.sum())
         if n_rejected > 0:
             reward -= self.cfg.rejection_penalty * n_rejected

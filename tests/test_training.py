@@ -1,14 +1,11 @@
 """Tests for training, eval_utils, and first_best modules.
 
-Run with: pytest test_training.py -v
+Run with: pytest tests/test_training.py -v
 """
-import sys
 import os
 import pytest
 import numpy as np
 from unittest.mock import MagicMock, patch
-
-sys.path.insert(0, os.path.dirname(__file__))
 
 from carbon_farming.config import EnvConfig, FarmerParams, PRACTICES, RUNS_DIR
 from carbon_farming.utils import (

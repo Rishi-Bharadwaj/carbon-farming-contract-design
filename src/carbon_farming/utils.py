@@ -10,9 +10,10 @@ from carbon_farming.config import EnvConfig, FarmerParams, TrainConfig, DEFAULT_
 def scale_action(key: str, raw: float, config: EnvConfig = DEFAULT_CONFIG) -> float:
     """Map raw RL output [-1, 1] to a domain-meaningful value.
 
-    mrv_split: [-1,1] -> [0,1]  (symmetric, midpoint 0.5 is reasonable default)
-    R:         [-1,1] -> [0, carbon_market_price]  (symmetric, must explore full range)
-    actions:   [-1,1] -> [0, action_payment_scale]  using (raw+1)/2 * scale
+    These are the contract ranges of the paper's (a, alpha, R):
+    mrv_split: [-1,1] -> [0,1]  = alpha, the farmer's MRV share
+    R:         [-1,1] -> [0, P] capped at the carbon market price
+    actions:   [-1,1] -> [0, a_max] per-practice action payments
                so raw=-1 -> $0, raw=0 -> $scale/2, raw=1 -> $scale.
     """
     if key == 'mrv_split':
@@ -50,11 +51,16 @@ def unscale_action_dict(action: dict, config: EnvConfig = DEFAULT_CONFIG) -> dic
 
 
 def scale_reward(profit: float) -> float:
-    """Normalise raw profit to RL reward scale."""
+    """Normalise raw profit to RL reward scale.
+
+    Training detail with no paper counterpart. It cancels in the reported
+    profit-capture ratio, since first-best welfare is scaled identically.
+    """
     return profit / 1e3
 
 
 def calculate_mrv_costs(total_area: float) -> float:
+    """Eq. (1): MRV cost m = m_0 + m_1 * f^delta."""
     return MRV.fixed_cost + MRV.variable_cost * (total_area ** MRV.delta)
 
 
