@@ -1,0 +1,191 @@
+# Carbon Farming RL
+
+A reinforcement learning simulator of a carbon farming market. An aggregator — the RL agent,
+trained with TQC — designs contracts offered to smallholder rice farmers, incentivising them to
+adopt carbon-sequestering practices. The aggregator sells the resulting credits on the open
+market and maximises its own profit. Farmers are rational agents who accept a contract only if
+it improves on the utility they could achieve independently.
+
+Each episode runs for 5 seasons over 100 farmers. Each season the aggregator proposes a
+contract; each farmer decides whether to enrol and how much effort to exert on each practice;
+soil carbon then updates. The aggregator earns carbon revenue minus MRV costs and payments.
+
+A contract has three parts: a per-tonne carbon price `R`, a per-hectare action payment for each
+of the 12 practices, and an MRV cost split between aggregator and farmer.
+
+## Model
+
+### Farmer (`farmer.py`)
+
+Each farmer has a fixed `farm_size`, an initial soil organic carbon (SOC) stock, and an
+`adoption_cost_multiplier ~ U[adoption_cost_low, adoption_cost_high]` scaling every practice's
+base adoption cost — this is the adoption-cost heterogeneity (AS) mechanism.
+
+`best_response(contract)` evaluates every practice independently and vectorized:
+
+- **Adoption cost** ramps down over the first 3 seasons a practice is active: a freshly adopted
+  practice costs up to 50% more than its steady-state cost `k* = base_cost * multiplier`, decaying
+  linearly to `k*` as the practice becomes established.
+- **Yield effect** ramps the opposite way for *positive* yields — a new practice takes 3 seasons to
+  reach its full yield benefit — while negative yield effects (a practice that just costs
+  production) apply immediately, so shirking never delays a downside.
+- **Effort** is `effort_high` (1.0) if the season's net payment (yield revenue + carbon payment -
+  cost) covers the cost, otherwise the farmer exerts only `effort_low` (0.2 by default) rather than
+  rejecting the practice outright — this is the moral-hazard/cost-limiter (MH) mechanism, and it
+  scales down both the practice's realized cost and its carbon output.
+- **Participation** is decided per practice by comparing profit *with* the contract's carbon and
+  action payments against a no-contract baseline profit for the same practice; a practice is
+  adopted only if participating profit is non-negative.
+
+The farmer accepts the *whole contract* only if total utility clears zero: summed participating
+profit, minus the baseline profit foregone on the same actions, minus a portfolio-level SOC
+decomposition deduction (`h * soc * R * farm_size` — the farmer is paid on *net* sequestration, so
+decay is charged once against the whole SOC pool, not per action), minus the farmer's negotiated
+share of the MRV cost.
+
+`update_soil()` applies the stochastic SOC transition from Stewart et al. (2007),
+`C_{t+1} = C_t + I_t * (1 - C_t / C_max) - h * C_t`, where `I_t` is the season's carbon input
+(sum of `carbon_effect * effort` over adopted practices) with Gaussian noise
+(`carbon_obs_std`) added before the saturation deficit is applied — SOC approaches
+`soc_saturation` asymptotically and decays at rate `h` even with no adoption.
+
+### Aggregator (`aggregator.py`)
+
+Holds the RL policy's observation/action space definitions and the reward function; carries no
+per-farmer state itself. The action space depends on `contract_type`: `hybrid` exposes a carbon
+price `R`, per-practice action payments, and an `mrv_split`; `action` drops `R` (payments only);
+`result-based` drops the per-practice payments (carbon price only). All three always expose
+`mrv_split`.
+
+`reward()` computes the aggregator's per-season profit: carbon market revenue
+(`carbon_market_price * total_carbon_sequestered`) minus the aggregator's share of MRV costs
+(`mrv_split` determines the aggregator/farmer split), minus carbon payments to farmers
+(`R * total_carbon`, floored at 0 so negative net sequestration never becomes a payment *from*
+farmers), minus action payments to every accepted farmer for every practice they adopted. The
+profit is squashed through `scale_reward` before being returned as the RL reward.
+
+### Environment (`carbon_environment_gym.py`)
+
+`CarbonFarmingEnv` is the Gymnasium env wiring `Farmer` and `Aggregator` into the season loop. On
+`reset()`, `num_farmers` (100) `Farmer`s are drawn with `farm_size`, initial `soc`, and
+`adoption_cost_multiplier` sampled uniformly from the ranges in `FarmerParams`, and each farmer's
+MRV cost is precomputed from its farm size.
+
+Each `step()` is one season: the policy's raw `[-1, 1]` action is rescaled to physical units
+(`scale_action_dict`), every farmer independently computes `best_response()` to the resulting
+contract and has its SOC updated, and the aggregator computes the reward from the aggregate
+outcome. A rejection penalty (`rejection_penalty * num_rejected`, annealed down across the 4
+training-curriculum phases) is subtracted from the reward to give the policy gradient signal even
+when the market has mostly collapsed. The next observation is population-level means only — mean
+farm size, mean soil carbon, mean carbon sequestered and mean acceptance/action rates from the
+*previous* season, plus season progress — so the policy conditions on aggregate market state
+rather than any individual farmer's identity. An episode ends after `num_seasons` (5) steps.
+
+## Installation
+
+Requires Python ≥ 3.12. Dependencies are pinned to the versions the published results were
+produced with.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
+```
+
+The editable install matters: notebooks locate the repository root via
+`carbon_farming.paths.PROJECT_ROOT`, which is derived from the package's location on disk.
+
+Verify with `pytest` — 128 tests, a few seconds.
+
+## Layout
+
+```
+src/carbon_farming/
+  config.py                 all defaults: EnvConfig, FarmerParams, MRVParams, TrainConfig,
+                            practice sets, RUNS_DIR, TRAIN_SEEDS
+  models.py                 FarmerResponse, RewardBreakdown, SeasonSummary
+  utils.py                  action scaling, MRV cost, env-config construction, LaTeX tables
+  paths.py                  PROJECT_ROOT and output directory anchors
+  farmer.py                 farmer agent: best_response(), update_soil()
+  aggregator.py             reward: carbon revenue minus all costs
+  carbon_environment_gym.py Gymnasium env wiring farmer + aggregator into the step loop
+  train.py                  TQC training with a 4-phase season/penalty curriculum
+  training_utils.py         env wrappers, callbacks, evaluate(), make_eval_env()
+  eval_utils.py             per-farmer data collection, ABLATIONS, experiment_save_path()
+  first_best_baseline.py    welfare-maximising benchmark the efficiency ratio is measured against
+
+scripts/
+  run_experiments.py            train + evaluate the ablation grid, and the first-best baseline
+  evaluate.py                   load a saved model and evaluate it
+  evaluate_static_contract.py   evaluate under a fixed contract, isolating SOC dynamics
+
+notebooks/                  analysis and paper tables/figures (see below)
+tests/                      test_env.py (environment), test_training.py (training utilities)
+```
+
+Modules with a `__main__` block also run as `python -m carbon_farming.<module>`.
+
+## Ablations
+
+Two farmer-side mechanisms can be switched off independently, via `ABLATIONS` in `eval_utils.py`:
+
+| Name | Adoption-cost heterogeneity (AS) | Moral hazard / shirking (MH) |
+|---|---|---|
+| `MH+AS` | on, multiplier `U[0,1]` | on, `effort_low = 0.2` |
+| `MH only` | off, multiplier fixed at 0.5 | on |
+| `AS only` | on | off, `effort_low = effort_high = 1.0` |
+| `neither` | off | off |
+
+"MH" is the cost limiter: when a practice's carbon payment fails to cover its adoption cost, the
+farmer exerts `effort_low` rather than rejecting outright, which scales down both its cost and
+its carbon output.
+
+## Reproducing the results
+
+**Trained models are not distributed** — a single run directory is several hundred MB. Everything
+is regenerated by training.
+
+Each run directory corresponds to one set of edits to `src/carbon_farming/config.py` and to the
+`EXPERIMENTS` grid in `scripts/run_experiments.py`. Apply the edits, then:
+
+```bash
+python scripts/run_experiments.py
+```
+
+| Run directory | `config.py` | `EXPERIMENTS` rows | Seeds |
+|---|---|---|---|
+| `runs/main` | defaults (`effort_low=0.2`, `MRVParams(300, 80, 0.7)`) | all 8 rows enabled | 25 |
+| `runs/effort_0.1` | `RUNS_DIR="runs/effort_0.1"`, `effort_low=0.1` | `MH+AS`, `1.0, 10.0` | 10 |
+| `runs/effort_0.3` | `RUNS_DIR="runs/effort_0.3"`, `effort_low=0.3` | `MH+AS`, `1.0, 10.0` | 10 |
+| `runs/no_fixed_mrv` | `RUNS_DIR="runs/no_fixed_mrv"`, `MRVParams(fixed_cost=0, variable_cost=101.3, delta=1.0)` | `MH+AS`, `1.0, 10.0` | 25 |
+
+`TRAIN_SEEDS` in `config.py` holds the 25-seed list; the 10-seed subset is its first 10 entries
+and is provided commented out. The `EXPERIMENTS` rows are
+`(contract_type, ablation, farm_size_min, farm_size_max, soc_min, soc_max)`; `runs/main` needs
+all four ablations at both the fixed size (`5.5, 5.5`) and the heterogeneous range
+(`1.0, 10.0`). Training is ~175k timesteps per run across four curriculum phases, on GPU by
+default (`TrainConfig.device`).
+
+## Notebooks
+
+Run `jupyter lab` from anywhere — each notebook's first cell chdirs to the repository root, so
+relative paths resolve identically regardless of where it was launched. Tables are written to
+`draft_tables/` and figures to `draft_images/`, both created on demand and both gitignored.
+
+| Notebook | Consumes | Produces |
+|---|---|---|
+| `result_analysis_final.ipynb` | `runs/main` (fixed farm size) | main ablation tables and figures |
+| `result_analysis_final_het.ipynb` | `runs/main` (heterogeneous) | the same under farm-size heterogeneity |
+| `farm_size_analysis.ipynb` | `runs/main` (heterogeneous) | adoption by farm-size tercile; is exclusion of small farms structural or strategic |
+| `farm_size_analysis_no_fixed.ipynb` | `runs/no_fixed_mrv` | the same with MRV fixed costs removed |
+| `sensitivity_analysis.ipynb` | `runs/effort_0.1`, `runs/main`, `runs/effort_0.3` | robustness of the cost-limiter result across `effort_low` |
+
+Notebooks ship with their stored outputs, since without the checkpoints the results cannot
+otherwise be inspected. Those outputs were produced by the run configurations in the table above.
+
+## Citation
+
+<!-- TODO: add paper citation once published -->
+
+## License
+
+See [LICENSE](LICENSE).

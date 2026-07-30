@@ -1,0 +1,38 @@
+# Allowlist strategy: ignore everything, then re-include source files only.
+# This is deliberate — a single run directory is hundreds of MB of model
+# checkpoints, and an allowlist makes it impossible to commit them by accident.
+*
+
+# Descend into directories so the negations below can match
+!*/
+
+# Source
+!*.py
+!*.ipynb
+!*.md
+!*.toml
+
+# Repo metadata with no extension (otherwise caught by `*` above)
+!.gitignore
+!LICENSE
+
+# --- Never publish, even though the rules above would otherwise allow them ---
+
+# Trained models and experiment output
+runs/
+runs_*/
+
+# Generated tables and figures. The notebooks create these directories at
+# runtime (see the bootstrap cell); their contents belong in the paper.
+draft_tables/
+draft_images/
+
+# Paper sources and exploratory output
+paper_drafts/
+plots/
+
+# Environments and build artifacts
+.venv
+.venv_carbon
+__pycache__/
+*.egg-info/
