@@ -91,6 +91,10 @@ class TrainConfig:
     gamma:                    float          = 1.0
     net_arch:                 tuple | None   = (256, 256, 256)
     learning_starts:          int            = 5_000
+    # Set by run_experiments.py and recorded in the run's config.json by
+    # save_run_config(). Training itself takes save_path as an explicit argument
+    # to run_training(), so this field is provenance only — do not delete it.
+    save_path:                str            = "./runs/single"
     phase1_timesteps:         int            = 25_000
     phase1_num_seasons:       int            = 1
     phase1_rejection_penalty: float          = 0.3
@@ -107,9 +111,9 @@ MRV    = MRVParams()
 FARMER = FarmerParams()
 DEFAULT_CONFIG = EnvConfig()
 
-RUNS_DIR = "runs/check"
-TRAIN_SEEDS = [2018]
+RUNS_DIR = "runs/main"
+# TRAIN_SEEDS = [2018]
 # TRAIN_SEEDS = [2132, 4179 ,8880, 3869, 4001]
 # TRAIN_SEEDS = [2018, 5649, 415, 1987, 7623, 2132, 3869, 4001, 4179, 8880]
-# TRAIN_SEEDS = [2018, 5649, 415, 1987, 7623, 2132, 3869, 4001, 4179, 8880, 
-#                509, 588, 620, 1524, 1635, 1779, 1924, 2386, 3682, 3757, 4112, 4606, 7012, 9035, 9774]
+TRAIN_SEEDS = [2018, 5649, 415, 1987, 7623, 2132, 3869, 4001, 4179, 8880, 
+               509, 588, 620, 1524, 1635, 1779, 1924, 2386, 3682, 3757, 4112, 4606, 7012, 9035, 9774]
