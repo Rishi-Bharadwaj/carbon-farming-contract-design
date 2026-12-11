@@ -7,6 +7,8 @@ Phase 3: 5 seasons + small rejection penalty (bridge to full horizon)
 Phase 4: 5 seasons + no rejection penalty (full horizon)
 """
 import os
+from dataclasses import replace
+
 import torch as th
 from sb3_contrib import TQC
 from stable_baselines3.common.callbacks import CallbackList
@@ -41,15 +43,12 @@ def _build_tqc(vec_env, tc: TrainConfig):
 
 
 def _make_phase_cfg(cfg: EnvConfig, num_seasons: int, rejection_penalty: float) -> EnvConfig:
-    """Create a phase-specific EnvConfig by overriding seasons and rejection penalty."""
-    return EnvConfig(
-        num_farmers=cfg.num_farmers,
-        num_seasons=num_seasons,
-        rejection_penalty=rejection_penalty,
-        carbon_obs_std=cfg.carbon_obs_std,
-        contract_type=cfg.contract_type,
-        farmer_params=cfg.farmer_params,
-    )
+    """Create a phase-specific EnvConfig by overriding seasons and rejection penalty.
+
+    Uses ``replace`` so every other field (including ``mrv``) is carried over; an explicit
+    field list would silently reset the rest to their defaults.
+    """
+    return replace(cfg, num_seasons=num_seasons, rejection_penalty=rejection_penalty)
 
 
 def _run_phase(model, tc, phase_cfg, timesteps, desc, reward_logger, reset_num_timesteps,

@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 import pandas as pd
 
-from carbon_farming.config import EnvConfig, FarmerParams, TrainConfig, DEFAULT_CONFIG, MRV
+from carbon_farming.config import EnvConfig, FarmerParams, MRVParams, TrainConfig, DEFAULT_CONFIG, MRV
 
 
 def scale_action(key: str, raw: float, config: EnvConfig = DEFAULT_CONFIG) -> float:
@@ -59,9 +59,9 @@ def scale_reward(profit: float) -> float:
     return profit / 1e3
 
 
-def calculate_mrv_costs(total_area: float) -> float:
+def calculate_mrv_costs(total_area: float, mrv: MRVParams = MRV) -> float:
     """Eq. (1): MRV cost m = m_0 + m_1 * f^delta."""
-    return MRV.fixed_cost + MRV.variable_cost * (total_area ** MRV.delta)
+    return mrv.fixed_cost + mrv.variable_cost * (total_area ** mrv.delta)
 
 
 def set_env_logging(enabled: bool) -> None:
@@ -95,6 +95,7 @@ def make_env_config(
     carbon_obs_std: float,
     rejection_penalty: float = 0.0,
     contract_type: str = "hybrid",
+    mrv: MRVParams = MRV,
 ) -> EnvConfig:
     """Build an EnvConfig for a given contract type and farmer params."""
     return EnvConfig(
@@ -104,6 +105,7 @@ def make_env_config(
         carbon_obs_std=carbon_obs_std,
         contract_type=contract_type,
         farmer_params=fp,
+        mrv=mrv,
     )
 
 

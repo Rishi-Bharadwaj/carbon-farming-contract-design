@@ -1,16 +1,20 @@
 """
 Evaluation utilities: per-farmer data collection and experiment management.
 """
+import json
 import os
+from dataclasses import replace
 from typing import cast
 
 import numpy as np
+import pandas as pd
 from sb3_contrib import TQC
 
-from carbon_farming.config import FarmerParams, EnvConfig, DEFAULT_CONFIG, RUNS_DIR
+from carbon_farming.config import FarmerParams, EnvConfig, DEFAULT_CONFIG, RUNS_DIR, MRV_REGIMES
+from carbon_farming.contract_search import ContractPolicy, share_contract_policy
 from carbon_farming.training_utils import make_eval_env
 from carbon_farming.carbon_environment_gym import CarbonFarmingEnv
-from carbon_farming.utils import unscale_action_dict, scale_action_dict, calculate_mrv_costs, experiment_name
+from carbon_farming.utils import unscale_action_dict, scale_action_dict, experiment_name, make_env_config
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +120,7 @@ def collect_per_farmer_data(
             counterfactual_part_sum = float(part_forced[part_forced > 0].sum())
             mh_benefit = participating_profit_sum - counterfactual_part_sum
 
-            base_mrv = calculate_mrv_costs(f.farm_size)
+            base_mrv = float(base_env._mrv_costs[i])
             farmer_mrv_cost = base_mrv * mrv_split if accepted_mask[i] else 0.0
             counterfactual_utility = counterfactual_part_sum - not_participating_profit_sum - decomp_deduction - farmer_mrv_cost
 
@@ -156,11 +160,134 @@ def collect_per_farmer_data(
 # Experiment loading helpers
 # ---------------------------------------------------------------------------
 
-def experiment_save_path(contract_type: str, ablation: str, train_seed: int,
-                         farm_size_min: float = 5.5, farm_size_max: float = 5.5) -> tuple[str, str]:
-    """Return (experiment_name, save_path) for a given experiment config."""
-    name = experiment_name(contract_type, ablation)
+def experiment_suffix(farm_size_min: float, farm_size_max: float, mrv: str = "default") -> str:
+    """Name suffix encoding the farm-size range and MRV regime of an experiment row."""
+    suffix = ""
     if farm_size_min != farm_size_max:
-        name = f"{name}_var_fs"
-    save_path = os.path.join(RUNS_DIR, name, f"seed_{train_seed}")
+        suffix += "_var_fs"
+    if mrv != "default":
+        suffix += f"_{mrv}_mrv"
+    return suffix
+
+
+def build_experiment(contract_type: str, ablation: str,
+                     farm_size_min: float, farm_size_max: float,
+                     mrv: str = "default") -> tuple[str, EnvConfig]:
+    """Return (experiment_name, EnvConfig) for one row of the experiment grid."""
+    name = experiment_name(contract_type, ablation) + experiment_suffix(farm_size_min, farm_size_max, mrv)
+    fp = replace(ABLATIONS[ablation], farm_size_min=farm_size_min, farm_size_max=farm_size_max)
+    cfg = make_env_config(fp, NUM_FARMERS, NUM_SEASONS, CARBON_OBS_STD,
+                          contract_type=contract_type, mrv=MRV_REGIMES[mrv])
+    return name, cfg
+
+
+def experiment_save_path(contract_type: str, ablation: str, train_seed: int,
+                         farm_size_min: float = 5.5, farm_size_max: float = 5.5,
+                         method: str = "", mrv: str = "default",
+                         runs_dir: str | None = None) -> tuple[str, str]:
+    """Return (experiment_name, save_path) for a given experiment config.
+
+    ``method`` is appended to the directory name: ``""`` for TQC runs, ``"_opt"``
+    for the contract search. ``runs_dir`` defaults to this module's ``RUNS_DIR``,
+    read at call time so notebooks can still repoint it.
+    """
+    name = experiment_name(contract_type, ablation) + experiment_suffix(
+        farm_size_min, farm_size_max, mrv=mrv) + method
+    save_path = os.path.join(runs_dir if runs_dir is not None else RUNS_DIR, name, f"seed_{train_seed}")
     return name, save_path
+
+
+def load_policy(save_path: str, device: str = "cuda") -> TQC:
+    """Load the TQC model in a run directory (``best_model``, falling back to ``final_model``)."""
+    model_path = os.path.join(save_path, "best_model")
+    if not os.path.exists(model_path + ".zip"):
+        model_path = os.path.join(save_path, "final_model")
+    if not os.path.exists(model_path + ".zip"):
+        raise FileNotFoundError(f"No policy found in {save_path}")
+    return TQC.load(model_path, device=device)
+
+
+# Unoptimised contract as used in practice: (farmer share of carbon revenue, farmer MRV share).
+# A profit share splits MRV in the same proportion as revenue, so the farmer receives that
+# share of carbon revenue net of MRV.
+SHARE_CONTRACTS = {
+    "Profit share 70%": (0.70, 0.70),
+}
+
+# Searched contracts -> result file stem under {name}_opt/seed_X/ (contract_search.SEARCHES).
+SEARCH_METHODS = {"Profit share (optimised)": "share", "Grid search": "grid_fine"}
+
+COMPARISON_METHODS = ("First-Best", *SHARE_CONTRACTS, *SEARCH_METHODS, "TQC")
+
+
+def first_best_policy(config: EnvConfig) -> ContractPolicy:
+    """The first-best contract (R = P, no action payments, farmer bears all MRV) as a policy."""
+    return share_contract_policy(config, farmer_share=1.0, mrv_split=1.0)
+
+
+def comparison_policy(method: str, contract_type: str, ablation: str, seed: int,
+                      farm_size_min: float, farm_size_max: float, mrv: str = "default",
+                      tqc_runs_dir: str = "runs/main", runs_dir: str | None = None,
+                      device: str = "cuda"):
+    """Policy for one of COMPARISON_METHODS on one experiment row and seed; None if not run.
+
+    Searched contracts (grid, optimised profit share) live under ``runs_dir``
+    (default RUNS_DIR) as ``{name}_opt``.
+    TQC lives under ``tqc_runs_dir`` with no MRV suffix, since those runs used one
+    runs directory per MRV regime (runs/main, runs/no_fixed_mrv).
+    """
+    if method == "First-Best" or method in SHARE_CONTRACTS:
+        _, cfg = build_experiment(contract_type, ablation, farm_size_min, farm_size_max, mrv=mrv)
+        if method == "First-Best":
+            return first_best_policy(cfg)
+        share, mrv_split = SHARE_CONTRACTS[method]
+        return share_contract_policy(cfg, farmer_share=share, mrv_split=mrv_split)
+    if method in SEARCH_METHODS:
+        _, sp = experiment_save_path(contract_type, ablation, seed, farm_size_min, farm_size_max,
+                                     method="_opt", mrv=mrv, runs_dir=runs_dir)
+        result = os.path.join(sp, f"{SEARCH_METHODS[method]}_result.json")
+        if not os.path.exists(result):
+            return None
+        with open(result) as f:
+            return ContractPolicy(json.load(f)["raw_action"])
+    if method != "TQC":
+        raise ValueError(f"Unknown method {method!r}; expected one of {COMPARISON_METHODS}")
+    _, sp = experiment_save_path(contract_type, ablation, seed, farm_size_min, farm_size_max,
+                                 runs_dir=tqc_runs_dir)
+    try:
+        return load_policy(sp, device=device)
+    except FileNotFoundError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Outcome summaries
+# ---------------------------------------------------------------------------
+
+def no_contract_policy(config: EnvConfig) -> ContractPolicy:
+    """A contract no farmer accepts (R = 0, no payments, farmer bears all MRV): business as usual."""
+    return share_contract_policy(config, farmer_share=0.0, mrv_split=1.0)
+
+
+def per_farm_outcomes(policy, seed: int, config: EnvConfig, noise_seed: int | None = None) -> pd.DataFrame:
+    """Episode totals per farm (index ``farmer_id``) under ``policy``.
+
+    - ``adoption``: share of seasons the farm was enrolled
+    - ``farmer_surplus``: summed ``farmer_utility`` while enrolled (surplus over the outside option)
+    - ``landscape_carbon``: net SOC change over all seasons, enrolled or not
+    - ``additional_carbon``: expected carbon beyond business as usual, i.e. noise-free landscape
+      carbon under ``policy`` minus under ``no_contract_policy``. Zero for a farm that never enrols.
+    """
+    def totals(pol, cfg: EnvConfig) -> pd.DataFrame:
+        df = pd.DataFrame(collect_per_farmer_data(pol, seed=seed, config=cfg, noise_seed=noise_seed))
+        df = df.assign(farmer_surplus=df["farmer_utility"] * df["accepted"])
+        return df.groupby("farmer_id").agg(
+            farm_size=("farm_size", "first"), adoption=("accepted", "mean"),
+            farmer_surplus=("farmer_surplus", "sum"), landscape_carbon=("carbon_sequestered", "sum"),
+        )
+
+    out = totals(policy, config)
+    quiet = replace(config, carbon_obs_std=0.0)
+    out["additional_carbon"] = (totals(policy, quiet)["landscape_carbon"]
+                                - totals(no_contract_policy(quiet), quiet)["landscape_carbon"])
+    return out

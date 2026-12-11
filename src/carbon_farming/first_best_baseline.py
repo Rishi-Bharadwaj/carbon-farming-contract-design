@@ -31,7 +31,7 @@ import numpy as np
 
 from carbon_farming.carbon_environment_gym import CarbonFarmingEnv
 from carbon_farming.config import EnvConfig, PRACTICES
-from carbon_farming.utils import scale_reward, calculate_mrv_costs, set_env_logging
+from carbon_farming.utils import scale_reward, set_env_logging
 
 
 def _expected_delta_soc(farmer, farmer_actions) -> float:
@@ -76,7 +76,7 @@ def first_best(seed: int = 2018, config: EnvConfig = EnvConfig(), verbose: bool 
         for i, farmer in enumerate(env.farmers):
             # mrv_split = 1: farmer pays full MRV cost, aggregator pays nothing.
             # Farmer self-selects: only accepts if net surplus > 0.
-            farmer_mrv_cost = calculate_mrv_costs(env.farm_sizes[i])
+            farmer_mrv_cost = float(env._mrv_costs[i])
             fb_contract = {a: 0.0 for a in PRACTICES}
             fb_contract["R"] = market_price
 

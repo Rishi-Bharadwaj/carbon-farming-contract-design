@@ -52,7 +52,7 @@ class CarbonFarmingEnv(gym.Env):
         ]
         self.farm_sizes = np.array([f.farm_size for f in self.farmers])
         # Eq. (1): per-farm MRV cost m_j, fixed by farm size and so precomputed once.
-        self._mrv_costs = np.array([calculate_mrv_costs(s) for s in self.farm_sizes])
+        self._mrv_costs = np.array([calculate_mrv_costs(s, config.mrv) for s in self.farm_sizes])
         if _LOG:
             logger.debug(f"[GymEnv] __init__: created {len(self.farmers)} farmers, farm_sizes={self.farm_sizes}")
 

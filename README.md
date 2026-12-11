@@ -1,5 +1,9 @@
 # Carbon Farming RL
 
+Code for *Learning Principal-Agent Contracts for Equitable Smallholder Carbon Farming under Moral
+Hazard and Adverse Selection* (Rishi Bharadwaj and Yadati Narahari, AAAI 2027, AI for Social Impact
+track). Extended version: [arXiv:2609.20404](https://arxiv.org/abs/2609.20404).
+
 A reinforcement learning simulator of a carbon farming market. An aggregator — the RL agent,
 trained with TQC — designs contracts offered to smallholder rice farmers, incentivising them to
 adopt carbon-sequestering practices. The aggregator sells the resulting credits on the open
@@ -69,7 +73,7 @@ profit is squashed through `scale_reward` before being returned as the RL reward
 `CarbonFarmingEnv` is the Gymnasium env wiring `Farmer` and `Aggregator` into the season loop. On
 `reset()`, `num_farmers` (100) `Farmer`s are drawn with `farm_size`, initial `soc`, and
 `adoption_cost_multiplier` sampled uniformly from the ranges in `FarmerParams`, and each farmer's
-MRV cost is precomputed from its farm size.
+MRV cost is precomputed from its farm size under the config's MRV regime (`EnvConfig.mrv`).
 
 Each `step()` is one season: the policy's raw `[-1, 1]` action is rescaled to physical units
 (`scale_action_dict`), every farmer independently computes `best_response()` to the resulting
@@ -94,7 +98,7 @@ pip install -e .
 The editable install matters: notebooks locate the repository root via
 `carbon_farming.paths.PROJECT_ROOT`, which is derived from the package's location on disk.
 
-Verify with `pytest` — 128 tests, a few seconds.
+Verify with `pytest` — 150 tests, a few seconds.
 
 ## Layout
 
@@ -112,14 +116,15 @@ src/carbon_farming/
   training_utils.py         env wrappers, callbacks, evaluate(), make_eval_env()
   eval_utils.py             per-farmer data collection, ABLATIONS, experiment_save_path()
   first_best_baseline.py    welfare-maximising benchmark the profit-capture ratio is measured against
+  contract_search.py        non-RL baselines: stationary grid search, optimised and fixed profit shares
 
 scripts/
-  run_experiments.py            train + evaluate the ablation grid, and the first-best baseline
-  evaluate.py                   load a saved model and evaluate it
-  evaluate_static_contract.py   evaluate under a fixed contract, isolating SOC dynamics
+  run_experiments.py        train + evaluate the ablation grid, and the first-best baseline
+  run_baselines.py          grid search and optimised profit share per seed -> runs/baselines
 
 notebooks/                  analysis and paper tables/figures (see below)
-tests/                      test_env.py (environment), test_training.py (training utilities)
+tests/                      test_env.py (environment), test_training.py (training utilities),
+                            test_contract_search.py (baselines, MRV counterfactual)
 ```
 
 Modules with a `__main__` block also run as `python -m carbon_farming.<module>`.
@@ -156,7 +161,7 @@ python scripts/run_experiments.py
 | `runs/main` | defaults (`effort_low=0.2`, `MRVParams(300, 80, 0.7)`) | all 8 rows enabled | 25 |
 | `runs/effort_0.1` | `RUNS_DIR="runs/effort_0.1"`, `effort_low=0.1` | `MH+AS`, `1.0, 10.0` | 10 |
 | `runs/effort_0.3` | `RUNS_DIR="runs/effort_0.3"`, `effort_low=0.3` | `MH+AS`, `1.0, 10.0` | 10 |
-| `runs/no_fixed_mrv` | `RUNS_DIR="runs/no_fixed_mrv"`, `MRVParams(fixed_cost=0, variable_cost=101.3, delta=1.0)` | `MH+AS`, `1.0, 10.0` | 25 |
+| `runs/no_fixed_mrv` | `RUNS_DIR="runs/no_fixed_mrv"`, `MRVParams` defaults `fixed_cost=0, variable_cost=101.3, delta=1.0` (= `MRV_REGIMES["no_fixed"]`) | `MH+AS`, `1.0, 10.0` | 25 |
 
 `TRAIN_SEEDS` in `config.py` holds the 25-seed list; the 10-seed subset is its first 10 entries
 and is provided commented out. The `EXPERIMENTS` rows are
@@ -164,6 +169,25 @@ and is provided commented out. The `EXPERIMENTS` rows are
 all four ablations at both the fixed size (`5.5, 5.5`) and the heterogeneous range
 (`1.0, 10.0`). Training is ~175k timesteps per run across four curriculum phases, on GPU by
 default (`TrainConfig.device`).
+
+`runs/no_fixed_mrv` is the MRV counterfactual: the fixed per-farmer cost is removed and the
+variable rate is set so that expected MRV spend over `f ~ U[1, 10]` is unchanged
+(`E[300 + 80·f^0.7] / E[f] = 556.8 / 5.5 = 101.3`).
+
+**Contract-search baselines** (`runs/baselines`) need no config edits. For each seed's farmer
+population (the same one TQC was trained on), `run_baselines.py` finds the best stationary contract
+by grid search over (R, α, one uniform practice payment; 21 × 11 × 17 = 3,927 contracts) and the
+profit-maximising profit share (R = s·P, farmer bears share s of MRV, s in steps of 0.01), for
+`MH+AS`, 1–10 ha, under fixed MRV and the no-fixed counterfactual. Contracts are selected on four
+noise draws disjoint from the held-out draw they are reported on. The fixed 70% profit share and
+the first-best need no search (`eval_utils.SHARE_CONTRACTS`, `eval_utils.first_best_policy`).
+
+```bash
+python scripts/run_baselines.py        # both MRV regimes, all 25 seeds; completed seeds are skipped
+```
+
+The MRV regime is selected through `EnvConfig.mrv` (`config.MRV_REGIMES`), so it reaches the
+search's worker processes.
 
 ## Notebooks
 
@@ -178,13 +202,24 @@ relative paths resolve identically regardless of where it was launched. Tables a
 | `farm_size_analysis.ipynb` | `runs/main` (heterogeneous) | adoption by farm-size tercile; is exclusion of small farms structural or strategic |
 | `farm_size_analysis_no_fixed.ipynb` | `runs/no_fixed_mrv` | the same with MRV fixed costs removed |
 | `sensitivity_analysis.ipynb` | `runs/effort_0.1`, `runs/main`, `runs/effort_0.3` | robustness of the cost-limiter result across `effort_low` |
+| `mrv_counterfactual.ipynb` | `runs/main`, `runs/no_fixed_mrv`, `runs/baselines` | contract-design methods under fixed vs. no-fixed MRV: profit, profit capture, RAS, farmer surplus and additional carbon by tercile |
 
 Notebooks ship with their stored outputs, since without the checkpoints the results cannot
 otherwise be inspected. Those outputs were produced by the run configurations in the table above.
 
+Where the paper's results come from:
+
+| Paper | Notebook |
+|---|---|
+| Table 3 (fixed farm size) | `result_analysis_final.ipynb` |
+| Tables 4 and 7 (variable farm size, farmer-level correlates) | `result_analysis_final_het.ipynb` |
+| Tables 5 and 6 (MRV counterfactual across methods; TQC surplus and carbon) | `mrv_counterfactual.ipynb` |
+| Adoption and profit per hectare by tercile | `farm_size_analysis.ipynb`, `farm_size_analysis_no_fixed.ipynb` |
+| `effort_low` sensitivity (EV-G) | `sensitivity_analysis.ipynb` |
+
 ## Paper–code mapping
 
-Equation numbers below are those of `cf_v17.pdf`. The same numbers appear as comments at the
+Equation numbers below are those of the paper. The same numbers appear as comments at the
 corresponding points in the source, so a reviewer can start from either end. If the paper is
 renumbered, this table and the `# Eq. (n)` comments are the two places to update.
 
@@ -234,7 +269,15 @@ sequestration from becoming a transfer from farmers.
 
 ## Citation
 
-<!-- TODO: add paper citation once published -->
+```bibtex
+@inproceedings{bharadwaj2027carbon,
+  title     = {Learning Principal-Agent Contracts for Equitable Smallholder Carbon Farming
+               under Moral Hazard and Adverse Selection},
+  author    = {Bharadwaj, Rishi and Narahari, Yadati},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  year      = {2027}
+}
+```
 
 ## License
 

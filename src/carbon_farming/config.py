@@ -48,6 +48,9 @@ class EnvConfig:
     carbon_obs_std:          float        = 0.5    # sigma, the Eq. (13) shock std (tCO2e)
     rejection_penalty:       float        = 0.0   # Training-only shaping; no paper counterpart
     farmer_params:           FarmerParams = FarmerParams()
+    # Carried on the config (not only the module-level MRV) so a non-default regime
+    # reaches SubprocVecEnv / multiprocessing workers, which do not inherit monkeypatches.
+    mrv:                     MRVParams    = MRVParams()
 
 
 # 5-practice subset (faster training / ablations)
@@ -109,6 +112,15 @@ class TrainConfig:
 
 MRV    = MRVParams()
 FARMER = FarmerParams()
+
+# Named MRV regimes. "no_fixed" is the MRV counterfactual (EV-I, runs/no_fixed_mrv): it removes
+# the fixed component and goes linear in area, with m_1 chosen so expected spend over f ~ U[1,10]
+# is unchanged (E[300 + 80 f^0.7] / E[f] = 556.8 / 5.5 = 101.3): only the shape of the cost
+# curve differs.
+MRV_REGIMES: Dict[str, MRVParams] = {
+    "default":  MRV,
+    "no_fixed": MRVParams(fixed_cost=0, variable_cost=101.3, delta=1.0),
+}
 DEFAULT_CONFIG = EnvConfig()
 
 RUNS_DIR = "runs/main"
