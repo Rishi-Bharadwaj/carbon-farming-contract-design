@@ -274,7 +274,7 @@ sequestration from becoming a transfer from farmers.
   title     = {Learning Principal-Agent Contracts for Equitable Smallholder Carbon Farming
                under Moral Hazard and Adverse Selection},
   author    = {Bharadwaj, Rishi and Narahari, Yadati},
-  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  booktitle = {AAAI 2027 Artificial Intelligence for Social Impact Track},
   year      = {2027}
 }
 ```
